@@ -134,14 +134,12 @@ function NewInvoice({
 
   const qtyById = Object.fromEntries(lines.map((l) => [l.serviceId, l.qty]));
 
-  // Chạm dịch vụ: chưa có thì thêm, có rồi thì tăng số lượng.
+  // Chạm dịch vụ: chưa có thì chọn, có rồi thì bỏ chọn.
   const pick = (s: Service) => {
     setErr("");
     setLines((ls) =>
       ls.some((l) => l.serviceId === s.id)
-        ? ls.map((l) =>
-            l.serviceId === s.id ? { ...l, qty: Math.min(9999, l.qty + 1) } : l,
-          )
+        ? ls.filter((l) => l.serviceId !== s.id)
         : [...ls, { serviceId: s.id, qty: 1, price: s.price }],
     );
   };
@@ -203,7 +201,7 @@ function NewInvoice({
 
       <h2>Đã chọn ({lines.length})</h2>
       {!lines.length && (
-        <p className="muted">Chạm vào dịch vụ ở trên để thêm.</p>
+        <p className="muted">Chạm để chọn, chạm lần nữa để bỏ.</p>
       )}
       {lines.length > 0 && (
         <ul className="list">

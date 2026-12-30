@@ -142,3 +142,7 @@ div.login input {
   border-color: var(--c);
   color: #fff;
 }
+
+.app button.tile.on {
+  background: #fce7f3;
+}
