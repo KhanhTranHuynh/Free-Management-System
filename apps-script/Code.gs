@@ -431,10 +431,10 @@ function saveBooking_(req) {
   if (!/^\d{4}-\d{2}-\d{2}$/.test(date) || !/^\d{2}:\d{2}$/.test(time))
     throw new Error("Ngày giờ không hợp lệ");
   const ids = req.serviceIds || [];
-  const chosen = listServices_().filter(function (s) {
-    return ids.indexOf(s.id) >= 0;
+  const chosen = ["Nail", "Mi"].filter(function (k) {
+    return ids.indexOf(k) >= 0;
   });
-  if (!chosen.length) throw new Error("Chưa chọn dịch vụ");
+  if (!chosen.length) throw new Error("Chọn làm Nail hay Mi");
   const sh = bookingSheet_();
   const row = req.id ? bookingRow_(sh, req.id) : sh.getLastRow() + 1;
   const range = sh.getRange(row, 1, 1, SHEETS.Bookings.length);
@@ -445,16 +445,8 @@ function saveBooking_(req) {
     customer: String(req.customer || "").trim(),
     phone: String(req.phone || "").trim(),
     note: String(req.note || "").trim(),
-    serviceIds: chosen
-      .map(function (s) {
-        return s.id;
-      })
-      .join(","),
-    serviceNames: chosen
-      .map(function (s) {
-        return s.name;
-      })
-      .join(" + "),
+    serviceIds: chosen.join(","),
+    serviceNames: chosen.join(" + "),
     active: true,
     deposit: req.deposit === true,
     createdBy: req.id

@@ -7,6 +7,8 @@ const ymd = (d: Date) =>
   `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
 const vnDate = (s: string) => s.split("-").reverse().join("/");
 const isMi = (s: Service) => /\bmi\b/i.test(`${s.group || ""} ${s.name}`);
+const KINDS = ["Nail", "Mi"];
+const HOURS = Array.from({ length: 12 }, (_, i) => `${pad(i + 9)}:00`);
 
 type View = "month" | "week" | "day";
 const VIEWS: [View, string][] = [
@@ -33,7 +35,6 @@ export default function BookingTab({ services }: { services: Service[] }) {
   const [day, setDay] = useState(today);
   const [view, setView] = useState<View>("month");
   const [draft, setDraft] = useState<Draft | null>(null);
-  const [kind, setKind] = useState<"nail" | "mi">("nail");
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState("");
 
@@ -73,12 +74,20 @@ export default function BookingTab({ services }: { services: Service[] }) {
       .filter((b) => b.date === d)
       .sort((a, b) => a.time.localeCompare(b.time));
 
+  // Lịch cũ lưu id dịch vụ: đổi sang Nail / Mi
+  const kindsOf = (ids: string[]) =>
+    KINDS.filter(
+      (k) =>
+        ids.includes(k) ||
+        services.some((s) => ids.includes(s.id) && isMi(s) === (k === "Mi")),
+    );
+
   const patch = (p: Partial<Draft>) => setDraft((d) => d && { ...d, ...p });
   const open = (b?: Booking) => {
     setErr("");
     setDraft(
       b
-        ? { ...b }
+        ? { ...b, serviceIds: kindsOf(b.serviceIds) }
         : {
             date: day,
             time: "09:00",
@@ -93,17 +102,14 @@ export default function BookingTab({ services }: { services: Service[] }) {
 
   async function submit() {
     if (!draft) return;
-    const ids = draft.serviceIds.filter((id) =>
-      services.some((s) => s.id === id),
-    );
     if (!draft.date || !draft.time) return setErr("Chọn ngày và giờ hẹn");
     if (!draft.customer.trim() && !draft.phone.trim())
       return setErr("Nhập tên hoặc số điện thoại khách");
-    if (!ids.length) return setErr("Chọn ít nhất một dịch vụ");
+    if (!draft.serviceIds.length) return setErr("Chọn làm Nail hay Mi");
     setBusy(true);
     setErr("");
     try {
-      await api.saveBooking({ ...draft, serviceIds: ids });
+      await api.saveBooking(draft);
       setDay(draft.date);
       setDraft(null);
       await reload();
@@ -129,30 +135,53 @@ export default function BookingTab({ services }: { services: Service[] }) {
       (b) =>
         b.id !== draft.id && b.date === draft.date && b.time === draft.time,
     ).length;
-    const chosen = services.filter((s) => draft.serviceIds.includes(s.id));
-    const toggle = (id: string) =>
+    const toggle = (k: string) =>
       patch({
-        serviceIds: draft.serviceIds.includes(id)
-          ? draft.serviceIds.filter((x) => x !== id)
-          : [...draft.serviceIds, id],
+        serviceIds: draft.serviceIds.includes(k)
+          ? draft.serviceIds.filter((x) => x !== k)
+          : [...draft.serviceIds, k],
       });
     return (
       <section>
         <h2>{draft.id ? "Sửa lịch hẹn" : "Đặt lịch hẹn"}</h2>
         <div className="form">
+          <div className="quick">
+            {["Hôm nay", "Ngày mai", "Ngày mốt"].map((label, i) => (
+              <button
+                key={label}
+                className={draft.date === addDays(today, i) ? "on" : ""}
+                onClick={() => patch({ date: addDays(today, i) })}>
+                {label}
+              </button>
+            ))}
+          </div>
+          <div className="quick">
+            {HOURS.map((h) => (
+              <button
+                key={h}
+                className={draft.time === h ? "on" : ""}
+                onClick={() => patch({ time: h })}>
+                {h}
+              </button>
+            ))}
+          </div>
           <div className="bk-when">
-            <input
-              type="date"
-              aria-label="Ngày hẹn"
-              value={draft.date}
-              onChange={(e) => patch({ date: e.target.value })}
-            />
-            <input
-              type="time"
-              aria-label="Giờ hẹn"
-              value={draft.time}
-              onChange={(e) => patch({ time: e.target.value })}
-            />
+            <label>
+              Ngày
+              <input
+                type="date"
+                value={draft.date}
+                onChange={(e) => patch({ date: e.target.value })}
+              />
+            </label>
+            <label>
+              Giờ
+              <input
+                type="time"
+                value={draft.time}
+                onChange={(e) => patch({ time: e.target.value })}
+              />
+            </label>
           </div>
           {same > 0 && (
             <p className="error">Giờ này đã có {same} lịch hẹn khác.</p>
@@ -182,31 +211,16 @@ export default function BookingTab({ services }: { services: Service[] }) {
             Đã cọc
           </label>
           <div className="seg">
-            {(["nail", "mi"] as const).map((k) => (
+            {KINDS.map((k) => (
               <button
                 key={k}
-                className={kind === k ? "on" : ""}
-                onClick={() => setKind(k)}>
-                {k === "nail" ? "Nail" : "Mi"}
+                className={draft.serviceIds.includes(k) ? "on" : ""}
+                aria-pressed={draft.serviceIds.includes(k)}
+                onClick={() => toggle(k)}>
+                {k}
               </button>
             ))}
           </div>
-          <div className="bk-chips">
-            {services
-              .filter((s) => isMi(s) === (kind === "mi"))
-              .map((s) => (
-                <button
-                  key={s.id}
-                  className={draft.serviceIds.includes(s.id) ? "on" : ""}
-                  aria-pressed={draft.serviceIds.includes(s.id)}
-                  onClick={() => toggle(s.id)}>
-                  {s.name}
-                </button>
-              ))}
-          </div>
-          <p className="muted">
-            Đã chọn: {chosen.map((s) => s.name).join(", ") || "chưa có"}
-          </p>
           {err && <p className="error">{err}</p>}
           <button className="primary" disabled={busy} onClick={submit}>
             {busy ? "Đang lưu..." : "Lưu lịch"}
@@ -232,6 +246,7 @@ export default function BookingTab({ services }: { services: Service[] }) {
             <div className="muted">
               {b.phone && <a href={`tel:${b.phone}`}>{b.phone}</a>} {b.note}
             </div>
+            {b.createdBy && <div className="muted">Đặt: {b.createdBy}</div>}
           </div>
           <div className="actions">
             <button onClick={() => open(b)}>Sửa</button>

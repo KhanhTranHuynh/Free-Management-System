@@ -1,6 +1,7 @@
 import { useState, type ReactNode } from "react";
 import { api, getUser, setUser, USERS } from "./api";
 import { SHOP_NAME } from "./config";
+import "./ui.css";
 
 export default function Login({ children }: { children: ReactNode }) {
   const [current, setCurrent] = useState(() =>
@@ -31,18 +32,18 @@ export default function Login({ children }: { children: ReactNode }) {
   if (current)
     return (
       <>
-        <div className="userbar no-print">
-          <span className="muted">
-            Đang dùng: <strong>{current}</strong>
-          </span>
-          <button
-            className="link"
-            onClick={() => {
-              setUser("");
-              setCurrent("");
-            }}>
-            Đăng xuất
-          </button>
+        <div className="topbar no-print">
+          <strong>{SHOP_NAME}</strong>
+          <div className="who">
+            <span>{current}</span>
+            <button
+              onClick={() => {
+                setUser("");
+                setCurrent("");
+              }}>
+              Đăng xuất
+            </button>
+          </div>
         </div>
         {children}
       </>

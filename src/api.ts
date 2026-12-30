@@ -142,16 +142,12 @@ const local = {
   listBookings: async (): Promise<Booking[]> =>
     load<Booking[]>("l_bookings", []),
   saveBooking: async (p: BookingInput): Promise<Booking> => {
-    const cat = await local.listServices();
     const b: Booking = {
       ...p,
       id: p.id || uid(),
       createdBy: p.id ? p.createdBy : getUser(),
       updatedBy: getUser(),
-      serviceNames: cat
-        .filter((s) => p.serviceIds.includes(s.id))
-        .map((s) => s.name)
-        .join(" + "),
+      serviceNames: p.serviceIds.join(" + "),
     };
     const rest = load<Booking[]>("l_bookings", []).filter((x) => x.id !== b.id);
     save("l_bookings", [...rest, b]);

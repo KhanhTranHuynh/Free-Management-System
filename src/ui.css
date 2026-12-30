@@ -1,0 +1,144 @@
+/* Thanh đầu trang */
+.topbar {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 10px;
+  max-width: 720px;
+  margin: 0 auto;
+  padding: calc(env(safe-area-inset-top) + 10px) 12px 10px;
+}
+.topbar > strong {
+  font-size: 1.25rem;
+}
+.topbar .who {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 4px 4px 4px 12px;
+  background: #fff;
+  border: 1px solid var(--line);
+  border-radius: 99px;
+  font-weight: 600;
+  font-size: 0.9rem;
+}
+.topbar .who button {
+  border: 0;
+  border-radius: 99px;
+  padding: 4px 12px;
+  background: #fce7f3;
+  color: var(--c);
+  font-size: 0.85rem;
+}
+.topbar + .app {
+  padding-top: 0;
+}
+.topbar + .app header {
+  padding: 0;
+}
+.topbar + .app header h1 {
+  display: none;
+}
+
+/* Đăng nhập: canh giữa cả dọc và ngang */
+div.login {
+  min-height: 100vh;
+  min-height: 100dvh;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  align-items: center;
+  gap: 16px;
+  max-width: none;
+  margin: 0;
+  padding: 16px;
+  text-align: center;
+}
+div.login .form {
+  width: 100%;
+  max-width: 320px;
+}
+div.login input {
+  text-align: center;
+}
+
+/* Ô ngày, giờ: cao bằng nhau, không tràn (iPhone) */
+.form .bk-when {
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+}
+.form .bk-when label {
+  display: grid;
+  gap: 4px;
+  min-width: 0;
+}
+.form .bk-when input {
+  -webkit-appearance: none;
+  appearance: none;
+  display: block;
+  width: 100%;
+  min-width: 0;
+  height: 46px;
+  line-height: 24px;
+  color: #111827;
+}
+.form .bk-when input::-webkit-date-and-time-value {
+  margin: 0;
+  text-align: left;
+}
+
+/* Nút to, dễ bấm ở mọi trang */
+.app button {
+  min-height: 42px;
+  touch-action: manipulation;
+}
+.app button.link {
+  min-height: 0;
+}
+.app .list {
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.05);
+}
+/* Nút chính luôn nằm trên thanh menu, không phải cuộn tìm */
+.app main section > button.primary {
+  position: sticky;
+  bottom: calc(60px + env(safe-area-inset-bottom));
+  z-index: 5;
+  min-height: 52px;
+  box-shadow: 0 4px 14px rgba(190, 24, 93, 0.35);
+}
+
+/* Chọn dịch vụ */
+.app .pick-tabs {
+  margin: 8px 0;
+}
+.app .pick-group {
+  font-size: 0.85rem;
+  color: var(--muted);
+  margin: 14px 0 0;
+}
+.app .grid {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+.app button.tile {
+  min-height: 76px;
+  justify-content: center;
+  padding: 8px 6px;
+}
+.app .tile-name {
+  font-size: 0.88rem;
+  font-weight: 600;
+}
+.app .tile-price {
+  margin-top: 0;
+}
+
+/* Chọn nhanh ngày giờ */
+.app .quick {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(72px, 1fr));
+  gap: 6px;
+}
+.app .quick button.on {
+  background: var(--c);
+  border-color: var(--c);
+  color: #fff;
+}
