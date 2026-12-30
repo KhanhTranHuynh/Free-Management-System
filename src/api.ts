@@ -265,6 +265,8 @@ export const api = {
     save("c_invoices", r);
     return r;
   },
+  searchInvoices: (from: string, to: string) =>
+    call<Invoice[]>("listInvoices", { from, to }),
   getInvoice: async (id: string) => {
     const c = cache.invoice(id);
     if (c && c.items) return c;

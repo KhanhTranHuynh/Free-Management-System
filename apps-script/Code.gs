@@ -162,7 +162,10 @@ function doPost(e) {
         data = createInvoice_(req);
         break;
       case "listInvoices":
-        data = listInvoices_();
+        data =
+          req.from && req.to
+            ? rangeInvoices_(req.from, req.to)
+            : listInvoices_();
         break;
       case "getInvoice":
         data = getInvoice_(req.id);
@@ -625,6 +628,21 @@ function listInvoices_() {
     .reverse();
   cachePut_("invoices", list);
   return list;
+}
+
+// Tất cả hóa đơn trong khoảng ngày (yyyy-mm-dd, giờ Việt Nam), mới nhất trước.
+function rangeInvoices_(from, to) {
+  return rows_("Invoices")
+    .map(normInvoice_)
+    .filter(function (i) {
+      const d = Utilities.formatDate(
+        new Date(i.createdAt),
+        "Asia/Ho_Chi_Minh",
+        "yyyy-MM-dd",
+      );
+      return d >= from && d <= to;
+    })
+    .reverse();
 }
 
 function getInvoice_(id) {
