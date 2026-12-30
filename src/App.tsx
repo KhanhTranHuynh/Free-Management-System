@@ -3,6 +3,7 @@ import { toBlob } from "html-to-image";
 import {
   api,
   cache,
+  getUser,
   isLocalMode,
   type DiscountType,
   type Invoice,
@@ -18,6 +19,8 @@ const money = (n: number) => new Intl.NumberFormat("vi-VN").format(n) + " ₫";
 const dateStr = (iso: string) => new Date(iso).toLocaleString("vi-VN");
 type Tab = "new" | "booking" | "invoices" | "services";
 
+// Tài khoản được thấy tab Dịch vụ.
+const ADMIN_USER = "khatu";
 // VietQR (miễn phí, không cần API key): Sacombank, BIN 970403
 const BANK_BIN = "970403";
 const qrUrl = (acc: string, name: string, amount: number, memo: string) =>
@@ -35,6 +38,8 @@ const summaryStyle = { padding: "14px 0", fontWeight: 600, cursor: "pointer" };
 
 export default function App() {
   const [tab, setTab] = useState<Tab>("new");
+  // Chế độ thử (chưa nối Google) thì luôn hiện để dễ test.
+  const isAdmin = isLocalMode || getUser().trim().toLowerCase() === ADMIN_USER;
   const [services, setServices] = useState<Service[]>(
     () => cache.services() || [],
   );
@@ -74,7 +79,7 @@ export default function App() {
         {tab === "new" && <NewInvoice services={services} loading={loading} />}
         {tab === "booking" && <BookingTab services={services} />}
         {tab === "invoices" && <InvoiceHistory View={InvoiceView} />}
-        {tab === "services" && (
+        {tab === "services" && isAdmin && (
           <Services services={services} onChanged={reload} />
         )}
       </main>
@@ -87,14 +92,16 @@ export default function App() {
             ["invoices", "Hóa đơn"],
             ["services", "Dịch vụ"],
           ] as [Tab, string][]
-        ).map(([t, label]) => (
-          <button
-            key={t}
-            className={tab === t ? "active" : ""}
-            onClick={() => setTab(t)}>
-            {label}
-          </button>
-        ))}
+        )
+          .filter(([t]) => t !== "services" || isAdmin)
+          .map(([t, label]) => (
+            <button
+              key={t}
+              className={tab === t ? "active" : ""}
+              onClick={() => setTab(t)}>
+              {label}
+            </button>
+          ))}
       </nav>
     </div>
   );
