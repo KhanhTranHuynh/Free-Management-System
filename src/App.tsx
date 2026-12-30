@@ -12,6 +12,7 @@ import { BANK_ACC, BANK_NAME, SHOP_INFO, SHOP_NAME } from "./config";
 import { MoneyInput, PercentInput, QtyInput } from "./inputs";
 import ServicePicker, { matches } from "./ServicePicker";
 import BookingTab from "./Booking";
+import InvoiceHistory from "./InvoiceHistory";
 
 const money = (n: number) => new Intl.NumberFormat("vi-VN").format(n) + " ₫";
 const dateStr = (iso: string) => new Date(iso).toLocaleString("vi-VN");
@@ -22,6 +23,15 @@ const BANK_BIN = "970403";
 const qrUrl = (acc: string, name: string, amount: number, memo: string) =>
   `https://img.vietqr.io/image/${BANK_BIN}-${encodeURIComponent(acc)}-compact2.png` +
   `?amount=${Math.round(amount)}&addInfo=${encodeURIComponent(memo)}&accountName=${encodeURIComponent(name)}`;
+
+const boxStyle = {
+  marginTop: 12,
+  background: "#fff",
+  border: "1px solid var(--line)",
+  borderRadius: 12,
+  padding: "0 12px",
+};
+const summaryStyle = { padding: "14px 0", fontWeight: 600, cursor: "pointer" };
 
 export default function App() {
   const [tab, setTab] = useState<Tab>("new");
@@ -42,9 +52,7 @@ export default function App() {
     }
   }, []);
   useEffect(() => {
-    reload().then(() => {
-      api.listInvoices().catch(() => {});
-    });
+    reload();
   }, [reload]);
 
   return (
@@ -65,7 +73,7 @@ export default function App() {
       <main>
         {tab === "new" && <NewInvoice services={services} loading={loading} />}
         {tab === "booking" && <BookingTab services={services} />}
-        {tab === "invoices" && <InvoiceList />}
+        {tab === "invoices" && <InvoiceHistory View={InvoiceView} />}
         {tab === "services" && (
           <Services services={services} onChanged={reload} />
         )}
@@ -126,7 +134,7 @@ function NewInvoice({
 
   const qtyById = Object.fromEntries(lines.map((l) => [l.serviceId, l.qty]));
 
-  // Bấm icon: chưa có thì thêm, có rồi thì tăng số lượng.
+  // Chạm dịch vụ: chưa có thì thêm, có rồi thì tăng số lượng.
   const pick = (s: Service) => {
     setErr("");
     setLines((ls) =>
@@ -193,9 +201,9 @@ function NewInvoice({
         onPick={pick}
       />
 
-      <h2>Dịch vụ đã chọn</h2>
+      <h2>Đã chọn ({lines.length})</h2>
       {!lines.length && (
-        <p className="muted">Chưa chọn dịch vụ nào. Bấm vào icon ở trên.</p>
+        <p className="muted">Chạm vào dịch vụ ở trên để thêm.</p>
       )}
       {lines.length > 0 && (
         <ul className="list">
@@ -264,61 +272,72 @@ function NewInvoice({
         </ul>
       )}
 
-      <h2>Khách hàng</h2>
-      <div className="form">
-        <input
-          placeholder="Tên khách hàng"
-          value={customer}
-          onChange={(e) => setCustomer(e.target.value)}
-        />
-        <input
-          placeholder="Số điện thoại"
-          inputMode="tel"
-          value={phone}
-          onChange={(e) => setPhone(e.target.value)}
-        />
-        <input
-          placeholder="Ghi chú"
-          value={note}
-          onChange={(e) => setNote(e.target.value)}
-        />
-      </div>
-
-      <h2>Giảm giá</h2>
-      <div className="discount">
-        <div className="seg" role="tablist">
-          <button
-            className={dType === "amount" ? "on" : ""}
-            onClick={() => setDType("amount")}>
-            Giảm tiền (₫)
-          </button>
-          <button
-            className={dType === "percent" ? "on" : ""}
-            onClick={() => setDType("percent")}>
-            Giảm theo %
-          </button>
-        </div>
-        {dType === "amount" ? (
-          <MoneyInput
-            value={dAmount}
-            onChange={setDAmount}
-            placeholder="Số tiền giảm (₫)"
+      <details style={boxStyle}>
+        <summary style={summaryStyle}>
+          Khách hàng, ghi chú
+          {(customer || phone) && `: ${customer || phone}`}
+        </summary>
+        <div className="form" style={{ paddingBottom: 12 }}>
+          <input
+            placeholder="Tên khách hàng"
+            value={customer}
+            onChange={(e) => setCustomer(e.target.value)}
           />
-        ) : (
-          <PercentInput value={dPercent} onChange={setDPercent} />
-        )}
-      </div>
+          <input
+            placeholder="Số điện thoại"
+            inputMode="tel"
+            value={phone}
+            onChange={(e) => setPhone(e.target.value)}
+          />
+          <input
+            placeholder="Ghi chú"
+            value={note}
+            onChange={(e) => setNote(e.target.value)}
+          />
+        </div>
+      </details>
+
+      <details style={boxStyle}>
+        <summary style={summaryStyle}>
+          Giảm giá{disc > 0 && `: ${money(disc)}`}
+        </summary>
+        <div className="discount" style={{ paddingBottom: 12 }}>
+          <div className="seg">
+            <button
+              className={dType === "amount" ? "on" : ""}
+              onClick={() => setDType("amount")}>
+              Giảm tiền (₫)
+            </button>
+            <button
+              className={dType === "percent" ? "on" : ""}
+              onClick={() => setDType("percent")}>
+              Giảm theo %
+            </button>
+          </div>
+          {dType === "amount" ? (
+            <MoneyInput
+              value={dAmount}
+              onChange={setDAmount}
+              placeholder="Số tiền giảm (₫)"
+            />
+          ) : (
+            <PercentInput value={dPercent} onChange={setDPercent} />
+          )}
+        </div>
+      </details>
 
       <div className="totals">
-        <div>
-          <span>Tạm tính</span>
-          <span>{money(subtotal)}</span>
-        </div>
         {disc > 0 && (
-          <div>
-            <span>Giảm giá{dType === "percent" ? ` (${dPercent}%)` : ""}</span>
-            <span>− {money(disc)}</span>
-          </div>
+          <>
+            <div>
+              <span>Tạm tính</span>
+              <span>{money(subtotal)}</span>
+            </div>
+            <div>
+              <span>Giảm giá</span>
+              <span>− {money(disc)}</span>
+            </div>
+          </>
         )}
         <div className="grand">
           <span>Tổng cộng</span>
@@ -330,7 +349,7 @@ function NewInvoice({
         className="primary"
         disabled={busy || !lines.length}
         onClick={submit}>
-        {busy ? "Đang lưu..." : "Xuất hóa đơn"}
+        {busy ? "Đang lưu..." : `Xuất hóa đơn · ${money(total)}`}
       </button>
     </section>
   );
@@ -516,6 +535,9 @@ function InvoiceView({
         )}
         <p className="center muted inv-thanks">Cảm ơn quý khách!</p>
       </div>
+      {invoice.createdBy && (
+        <p className="muted center no-print">Người lập: {invoice.createdBy}</p>
+      )}
       {msg && <p className="error no-print">{msg}</p>}
       <div className="actions no-print">
         <button
@@ -536,57 +558,6 @@ function InvoiceView({
   );
 }
 
-function InvoiceList() {
-  const [list, setList] = useState<Invoice[]>(() => cache.invoices() || []);
-  const [open, setOpen] = useState<Invoice | null>(null);
-  const [err, setErr] = useState("");
-  const [loading, setLoading] = useState(() => !cache.invoices());
-
-  useEffect(() => {
-    api
-      .listInvoices()
-      .then(setList)
-      .catch((e) => setErr(e.message))
-      .finally(() => setLoading(false));
-  }, []);
-
-  async function view(id: string) {
-    try {
-      setOpen(await api.getInvoice(id));
-    } catch (e) {
-      setErr((e as Error).message);
-    }
-  }
-
-  if (open)
-    return (
-      <InvoiceView
-        invoice={open}
-        onClose={() => setOpen(null)}
-        closeLabel="Quay lại danh sách"
-      />
-    );
-  return (
-    <section>
-      <h2>Hóa đơn gần đây</h2>
-      {err && <p className="error">{err}</p>}
-      {loading && <p className="muted">Đang tải...</p>}
-      {!loading && !list.length && <p className="muted">Chưa có hóa đơn.</p>}
-      <ul className="list">
-        {list.map((i) => (
-          <li key={i.id} onClick={() => view(i.id)} className="click">
-            <div>
-              <strong>{i.number}</strong> {i.customer && `· ${i.customer}`}
-              <div className="muted">{dateStr(i.createdAt)}</div>
-            </div>
-            <strong>{money(i.total)}</strong>
-          </li>
-        ))}
-      </ul>
-    </section>
-  );
-}
-
 function Services({
   services,
   onChanged,
@@ -594,33 +565,34 @@ function Services({
   services: Service[];
   onChanged: () => Promise<void>;
 }) {
-  const [editId, setEditId] = useState<string | undefined>();
+  // null: đang ẩn form, "": thêm mới, còn lại: id đang sửa
+  const [editId, setEditId] = useState<string | null>(null);
   const [name, setName] = useState("");
   const [price, setPrice] = useState(0);
   const [q, setQ] = useState("");
   const [err, setErr] = useState("");
   const [busy, setBusy] = useState(false);
-
   const [pinId, setPinId] = useState("");
-  const [pinErr, setPinErr] = useState("");
 
   async function togglePin(s: Service) {
     setPinId(s.id);
-    setPinErr("");
+    setErr("");
     try {
       await api.pinService(s.id, !s.pinned);
       await onChanged();
     } catch (e) {
-      setPinErr((e as Error).message);
+      setErr((e as Error).message);
     } finally {
       setPinId("");
     }
   }
 
-  const reset = () => {
-    setEditId(undefined);
-    setName("");
-    setPrice(0);
+  const openForm = (s?: Service) => {
+    setErr("");
+    setEditId(s?.id || "");
+    setName(s?.name || "");
+    setPrice(s?.price || 0);
+    window.scrollTo({ top: 0, behavior: "smooth" });
   };
   const shown = q.trim() ? services.filter((s) => matches(s, q)) : services;
 
@@ -629,9 +601,13 @@ function Services({
     setBusy(true);
     setErr("");
     try {
-      await api.saveService({ id: editId, name: name.trim(), price });
-      reset();
-      onChanged();
+      await api.saveService({
+        id: editId || undefined,
+        name: name.trim(),
+        price,
+      });
+      setEditId(null);
+      await onChanged();
     } catch (e) {
       setErr((e as Error).message);
     } finally {
@@ -643,7 +619,7 @@ function Services({
     if (!confirm(`Ẩn dịch vụ “${s.name}”? Hóa đơn cũ vẫn giữ nguyên.`)) return;
     try {
       await api.deleteService(s.id);
-      onChanged();
+      await onChanged();
     } catch (e) {
       setErr((e as Error).message);
     }
@@ -651,26 +627,34 @@ function Services({
 
   return (
     <section>
-      <h2>{editId ? "Sửa dịch vụ" : "Thêm dịch vụ"}</h2>
-      <div className="form">
-        <input
-          placeholder="Tên dịch vụ"
-          value={name}
-          onChange={(e) => setName(e.target.value)}
-        />
-        <MoneyInput
-          value={price}
-          onChange={setPrice}
-          placeholder="Giá cơ bản (₫)"
-        />
-        {err && <p className="error">{err}</p>}
-        <div className="actions">
-          <button className="primary" disabled={busy} onClick={submit}>
-            {editId ? "Lưu" : "Thêm"}
-          </button>
-          {editId && <button onClick={reset}>Hủy</button>}
-        </div>
-      </div>
+      {editId === null ? (
+        <button className="primary" onClick={() => openForm()}>
+          + Thêm dịch vụ
+        </button>
+      ) : (
+        <>
+          <h2>{editId ? "Sửa dịch vụ" : "Thêm dịch vụ"}</h2>
+          <div className="form">
+            <input
+              placeholder="Tên dịch vụ"
+              value={name}
+              onChange={(e) => setName(e.target.value)}
+            />
+            <MoneyInput
+              value={price}
+              onChange={setPrice}
+              placeholder="Giá cơ bản (₫)"
+            />
+            <div className="actions">
+              <button className="primary" disabled={busy} onClick={submit}>
+                {busy ? "Đang lưu..." : "Lưu"}
+              </button>
+              <button onClick={() => setEditId(null)}>Hủy</button>
+            </div>
+          </div>
+        </>
+      )}
+      {err && <p className="error">{err}</p>}
       <h2>Danh sách dịch vụ ({services.length})</h2>
       <input
         type="search"
@@ -678,7 +662,6 @@ function Services({
         value={q}
         onChange={(e) => setQ(e.target.value)}
       />
-      {pinErr && <p className="error">{pinErr}</p>}
       <ul className="list" style={{ marginTop: 8 }}>
         {shown.map((s) => (
           <li key={s.id}>
@@ -699,15 +682,7 @@ function Services({
                 title={s.pinned ? "Bỏ ghim" : "Ghim lên đầu"}>
                 {pinId === s.id ? "…" : s.pinned ? "⭐" : "☆"}
               </button>
-              <button
-                onClick={() => {
-                  setEditId(s.id);
-                  setName(s.name);
-                  setPrice(s.price);
-                  window.scrollTo({ top: 0, behavior: "smooth" });
-                }}>
-                Sửa
-              </button>
+              <button onClick={() => openForm(s)}>Sửa</button>
               <button onClick={() => remove(s)}>Ẩn</button>
             </div>
           </li>
