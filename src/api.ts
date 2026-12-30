@@ -5,7 +5,22 @@ export type Service = {
   active: boolean;
   hint?: string;
   group?: string;
+  pinned?: boolean;
 };
+export type Booking = {
+  id: string;
+  date: string; // yyyy-mm-dd
+  time: string; // HH:mm
+  customer: string;
+  phone: string;
+  note: string;
+  serviceIds: string[];
+  serviceNames: string;
+  deposit: boolean; // đã đặt cọc hay chưa
+  createdBy?: string;
+  updatedBy?: string;
+};
+type BookingInput = Omit<Booking, "id" | "serviceNames"> & { id?: string };
 export type InvoiceItem = {
   serviceId: string;
   name: string;
@@ -27,6 +42,7 @@ export type Invoice = {
   discountType?: DiscountType;
   discountValue?: number;
   items?: InvoiceItem[];
+  createdBy?: string;
 };
 export type NewInvoice = {
   customer: string;
@@ -43,12 +59,26 @@ export const isLocalMode = !API;
 export const getKey = () => localStorage.getItem("accessKey") || "";
 export const setKey = (k: string) => localStorage.setItem("accessKey", k);
 
+export const USERS = [
+  "khatu",
+  "khamy",
+  "giathu",
+  "phuong",
+  "nhanvien1",
+  "nhanvien2",
+  "nhanvien3",
+  "nhanvien4",
+  "nhanvien5",
+];
+export const getUser = () => localStorage.getItem("userName") || "";
+export const setUser = (u: string) => localStorage.setItem("userName", u);
+
 async function remote<T>(action: string, data: object = {}): Promise<T> {
   // text/plain để tránh preflight CORS với Apps Script
   const res = await fetch(API, {
     method: "POST",
     headers: { "Content-Type": "text/plain;charset=utf-8" },
-    body: JSON.stringify({ action, key: getKey(), ...data }),
+    body: JSON.stringify({ action, key: getKey(), user: getUser(), ...data }),
   });
   const j = await res.json();
   if (!j.ok) throw new Error(j.error || "Có lỗi xảy ra");
@@ -69,6 +99,7 @@ const save = (k: string, v: unknown) =>
 const uid = () => crypto.randomUUID();
 
 const local = {
+  login: async () => true,
   listServices: async (): Promise<Service[]> =>
     load<Service[]>("l_services", [
       { id: uid(), name: "Dịch vụ mẫu A", price: 100000, active: true },
@@ -98,6 +129,40 @@ const local = {
     const s = all.find((x) => x.id === p.id);
     if (s) s.active = false;
     save("l_services", all);
+    return true;
+  },
+  pinService: async (p: { id: string; pinned: boolean }) => {
+    const all = load<Service[]>("l_services", await local.listServices());
+    const s = all.find((x) => x.id === p.id);
+    if (!s) throw new Error("Không tìm thấy dịch vụ");
+    s.pinned = p.pinned;
+    save("l_services", all);
+    return true;
+  },
+  listBookings: async (): Promise<Booking[]> =>
+    load<Booking[]>("l_bookings", []),
+  saveBooking: async (p: BookingInput): Promise<Booking> => {
+    const cat = await local.listServices();
+    const b: Booking = {
+      ...p,
+      id: p.id || uid(),
+      createdBy: p.id ? p.createdBy : getUser(),
+      updatedBy: getUser(),
+      serviceNames: cat
+        .filter((s) => p.serviceIds.includes(s.id))
+        .map((s) => s.name)
+        .join(" + "),
+    };
+    const rest = load<Booking[]>("l_bookings", []).filter((x) => x.id !== b.id);
+    save("l_bookings", [...rest, b]);
+    return b;
+  },
+  deleteBooking: async (p: { id: string }) => {
+    const all = load<Booking[]>("l_bookings", []);
+    save(
+      "l_bookings",
+      all.filter((x) => x.id !== p.id),
+    );
     return true;
   },
   createInvoice: async (p: NewInvoice): Promise<Invoice> => {
@@ -131,6 +196,7 @@ const local = {
     const n = all.filter((i) => i.number.startsWith(prefix)).length + 1;
     const inv: Invoice = {
       id: uid(),
+      createdBy: getUser(),
       number: `${prefix}-${String(n).padStart(4, "0")}`,
       customer: p.customer,
       phone: p.phone,
@@ -163,12 +229,21 @@ function call<T>(action: keyof typeof local, data: object = {}): Promise<T> {
 
 /* ---------- Cache trên máy: mở app/tab là hiện ngay, cập nhật ở nền ---------- */
 export const cache = {
+  bookings: () => load<Booking[] | null>("c_bookings", null),
   services: () => load<Service[] | null>("c_services", null),
   invoices: () => load<Invoice[] | null>("c_invoices", null),
   invoice: (id: string) => load<Invoice | null>("c_inv_" + id, null),
 };
 
 export const api = {
+  login: () => call<boolean>("login"),
+  listBookings: async () => {
+    const r = await call<Booking[]>("listBookings");
+    save("c_bookings", r);
+    return r;
+  },
+  saveBooking: (p: BookingInput) => call<Booking>("saveBooking", p),
+  deleteBooking: (id: string) => call<boolean>("deleteBooking", { id }),
   listServices: async () => {
     const r = await call<Service[]>("listServices");
     save("c_services", r);
@@ -177,6 +252,8 @@ export const api = {
   saveService: (p: { id?: string; name: string; price: number }) =>
     call<Service>("saveService", p),
   deleteService: (id: string) => call<boolean>("deleteService", { id }),
+  pinService: (id: string, pinned: boolean) =>
+    call<boolean>("pinService", { id, pinned }),
   createInvoice: async (p: NewInvoice) => {
     const r = await call<Invoice>("createInvoice", p);
     try {

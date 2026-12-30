@@ -3,33 +3,22 @@ import { toBlob } from "html-to-image";
 import {
   api,
   cache,
-  getKey,
   isLocalMode,
-  setKey,
   type DiscountType,
   type Invoice,
   type Service,
 } from "./api";
+import { BANK_ACC, BANK_NAME, SHOP_INFO, SHOP_NAME } from "./config";
 import { MoneyInput, PercentInput, QtyInput } from "./inputs";
+import ServicePicker, { matches } from "./ServicePicker";
+import BookingTab from "./Booking";
 
 const money = (n: number) => new Intl.NumberFormat("vi-VN").format(n) + " ₫";
 const dateStr = (iso: string) => new Date(iso).toLocaleString("vi-VN");
-// Bỏ dấu để tìm "ve gel" ra "Vẽ gel", "mi" ra "Mi Classic"...
-const fold = (s: string) =>
-  s
-    .toLowerCase()
-    .normalize("NFD")
-    .replace(/[\u0300-\u036f]/g, "")
-    .replace(/đ/g, "d");
-const matches = (s: Service, q: string) => {
-  const words = fold(q.trim()).split(/\s+/).filter(Boolean);
-  const hay = fold(`${s.name} ${s.group || ""} ${s.hint || ""}`);
-  return words.every((w) => hay.includes(w));
-};
-type Tab = "new" | "invoices" | "services" | "settings";
+type Tab = "new" | "booking" | "invoices" | "services";
 
-// VietQR (miễn phí, không cần API key): Techcombank, BIN 970407
-const BANK_BIN = "970407";
+// VietQR (miễn phí, không cần API key): Sacombank, BIN 970403
+const BANK_BIN = "970403";
 const qrUrl = (acc: string, name: string, amount: number, memo: string) =>
   `https://img.vietqr.io/image/${BANK_BIN}-${encodeURIComponent(acc)}-compact2.png` +
   `?amount=${Math.round(amount)}&addInfo=${encodeURIComponent(memo)}&accountName=${encodeURIComponent(name)}`;
@@ -61,7 +50,7 @@ export default function App() {
   return (
     <div className="app">
       <header className="no-print">
-        <h1>Sohee Nails</h1>
+        <h1>{SHOP_NAME}</h1>
         {isLocalMode && (
           <span className="badge">Chế độ thử (chưa nối Google)</span>
         )}
@@ -75,20 +64,20 @@ export default function App() {
 
       <main>
         {tab === "new" && <NewInvoice services={services} loading={loading} />}
+        {tab === "booking" && <BookingTab services={services} />}
         {tab === "invoices" && <InvoiceList />}
         {tab === "services" && (
           <Services services={services} onChanged={reload} />
         )}
-        {tab === "settings" && <Settings />}
       </main>
 
       <nav className="no-print">
         {(
           [
             ["new", "Tạo hóa đơn"],
+            ["booking", "Lịch hẹn"],
             ["invoices", "Hóa đơn"],
             ["services", "Dịch vụ"],
-            ["settings", "Cài đặt"],
           ] as [Tab, string][]
         ).map(([t, label]) => (
           <button
@@ -113,7 +102,6 @@ function NewInvoice({
   loading: boolean;
 }) {
   const [lines, setLines] = useState<Line[]>([]);
-  const [q, setQ] = useState("");
   const [customer, setCustomer] = useState("");
   const [phone, setPhone] = useState("");
   const [note, setNote] = useState("");
@@ -136,16 +124,18 @@ function NewInvoice({
       : Math.min(dAmount, subtotal);
   const total = subtotal - disc;
 
-  // Chưa gõ gì: chỉ gợi ý 3 dịch vụ. Gõ tên/nhóm: hiện kết quả tìm được.
-  const chosen = new Set(lines.map((l) => l.serviceId));
-  const pool = services.filter((s) => !chosen.has(s.id));
-  const results = q.trim()
-    ? pool.filter((s) => matches(s, q)).slice(0, 20)
-    : pool.slice(0, 3);
+  const qtyById = Object.fromEntries(lines.map((l) => [l.serviceId, l.qty]));
 
-  const add = (s: Service) => {
-    setLines((ls) => [...ls, { serviceId: s.id, qty: 1, price: s.price }]);
-    setQ("");
+  // Bấm icon: chưa có thì thêm, có rồi thì tăng số lượng.
+  const pick = (s: Service) => {
+    setErr("");
+    setLines((ls) =>
+      ls.some((l) => l.serviceId === s.id)
+        ? ls.map((l) =>
+            l.serviceId === s.id ? { ...l, qty: Math.min(9999, l.qty + 1) } : l,
+          )
+        : [...ls, { serviceId: s.id, qty: 1, price: s.price }],
+    );
   };
   const patch = (id: string, p: Partial<Line>) =>
     setLines((ls) => ls.map((l) => (l.serviceId === id ? { ...l, ...p } : l)));
@@ -171,7 +161,6 @@ function NewInvoice({
       });
       setDone(inv);
       setLines([]);
-      setQ("");
       setCustomer("");
       setPhone("");
       setNote("");
@@ -196,11 +185,17 @@ function NewInvoice({
 
   return (
     <section>
+      <ServicePicker
+        services={services}
+        qtyById={qtyById}
+        loading={loading}
+        money={money}
+        onPick={pick}
+      />
+
       <h2>Dịch vụ đã chọn</h2>
       {!lines.length && (
-        <p className="muted">
-          Chưa chọn dịch vụ nào. Chọn hoặc tìm ở bên dưới.
-        </p>
+        <p className="muted">Chưa chọn dịch vụ nào. Bấm vào icon ở trên.</p>
       )}
       {lines.length > 0 && (
         <ul className="list">
@@ -267,43 +262,6 @@ function NewInvoice({
             );
           })}
         </ul>
-      )}
-
-      <h2>Thêm dịch vụ</h2>
-      <input
-        type="search"
-        placeholder={`Tìm trong ${services.length} dịch vụ (vd: vẽ gel, mi, sơn...)`}
-        value={q}
-        onChange={(e) => setQ(e.target.value)}
-      />
-      {loading && <p className="muted">Đang tải...</p>}
-      {!loading && !services.length && (
-        <p className="muted">Chưa có dịch vụ. Vào tab “Dịch vụ” để thêm.</p>
-      )}
-      {!loading && services.length > 0 && !results.length && (
-        <p className="muted">Không tìm thấy dịch vụ phù hợp.</p>
-      )}
-      {results.length > 0 && (
-        <ul className="list results">
-          {results.map((s) => (
-            <li key={s.id} className="click" onClick={() => add(s)}>
-              <div>
-                <strong>{s.name}</strong>
-                <div className="muted">
-                  {money(s.price)}
-                  {s.hint && ` (${s.hint})`}
-                  {s.group && ` · ${s.group}`}
-                </div>
-              </div>
-              <span className="add">+ Thêm</span>
-            </li>
-          ))}
-        </ul>
-      )}
-      {!q.trim() && pool.length > 3 && (
-        <p className="muted">
-          Còn {pool.length - 3} dịch vụ khác, gõ vào ô tìm kiếm để xem.
-        </p>
       )}
 
       <h2>Khách hàng</h2>
@@ -400,15 +358,11 @@ function InvoiceView({
   onClose: () => void;
   closeLabel: string;
 }) {
-  const shop = localStorage.getItem("shopName") || "Sohee Nails";
-  const info = localStorage.getItem("shopInfo") || "";
-  const bankAcc = (localStorage.getItem("bankAcc") || "").replace(/\s/g, "");
-  const bankName = localStorage.getItem("bankName") || "";
   const memo = "HD" + invoice.number.replace(/\D/g, "");
   const pct =
     invoice.discountType === "percent" ? ` (${invoice.discountValue}%)` : "";
-  const showQr = !!bankAcc && invoice.total > 0;
-  const qrSrc = showQr ? qrUrl(bankAcc, bankName, invoice.total, memo) : "";
+  const showQr = !!BANK_ACC && invoice.total > 0;
+  const qrSrc = showQr ? qrUrl(BANK_ACC, BANK_NAME, invoice.total, memo) : "";
 
   const ref = useRef<HTMLDivElement>(null);
   const [qrData, setQrData] = useState("");
@@ -492,8 +446,8 @@ function InvoiceView({
   return (
     <section>
       <div className="invoice" ref={ref}>
-        <h2 className="center">{shop}</h2>
-        {info && <p className="center muted pre">{info}</p>}
+        <h2 className="center">{SHOP_NAME}</h2>
+        {SHOP_INFO && <p className="center muted pre">{SHOP_INFO}</p>}
         <h3 className="center">HÓA ĐƠN {invoice.number}</h3>
         <div className="inv-meta muted">
           <span>{dateStr(invoice.createdAt)}</span>
@@ -543,13 +497,13 @@ function InvoiceView({
           <div className="inv-qr">
             <img src={qrData || qrSrc} alt="Mã QR chuyển khoản" />
             <p className="muted">
-              Techcombank
+              Sacombank
               <br />
-              {bankAcc}
-              {bankName && (
+              {BANK_ACC}
+              {BANK_NAME && (
                 <>
                   <br />
-                  {bankName}
+                  {BANK_NAME}
                 </>
               )}
               <br />
@@ -638,7 +592,7 @@ function Services({
   onChanged,
 }: {
   services: Service[];
-  onChanged: () => void;
+  onChanged: () => Promise<void>;
 }) {
   const [editId, setEditId] = useState<string | undefined>();
   const [name, setName] = useState("");
@@ -646,6 +600,22 @@ function Services({
   const [q, setQ] = useState("");
   const [err, setErr] = useState("");
   const [busy, setBusy] = useState(false);
+
+  const [pinId, setPinId] = useState("");
+  const [pinErr, setPinErr] = useState("");
+
+  async function togglePin(s: Service) {
+    setPinId(s.id);
+    setPinErr("");
+    try {
+      await api.pinService(s.id, !s.pinned);
+      await onChanged();
+    } catch (e) {
+      setPinErr((e as Error).message);
+    } finally {
+      setPinId("");
+    }
+  }
 
   const reset = () => {
     setEditId(undefined);
@@ -708,6 +678,7 @@ function Services({
         value={q}
         onChange={(e) => setQ(e.target.value)}
       />
+      {pinErr && <p className="error">{pinErr}</p>}
       <ul className="list" style={{ marginTop: 8 }}>
         {shown.map((s) => (
           <li key={s.id}>
@@ -720,6 +691,14 @@ function Services({
               </div>
             </div>
             <div className="actions">
+              <button
+                disabled={!!pinId}
+                onClick={() => togglePin(s)}
+                aria-pressed={!!s.pinned}
+                aria-label={s.pinned ? "Bỏ ghim" : "Ghim lên đầu"}
+                title={s.pinned ? "Bỏ ghim" : "Ghim lên đầu"}>
+                {pinId === s.id ? "…" : s.pinned ? "⭐" : "☆"}
+              </button>
               <button
                 onClick={() => {
                   setEditId(s.id);
@@ -735,64 +714,6 @@ function Services({
         ))}
         {!shown.length && <li className="muted">Không tìm thấy dịch vụ.</li>}
       </ul>
-    </section>
-  );
-}
-
-function Settings() {
-  const [key, setK] = useState(getKey());
-  const [shop, setShop] = useState(localStorage.getItem("shopName") || "");
-  const [info, setInfo] = useState(localStorage.getItem("shopInfo") || "");
-  const [bankAcc, setBankAcc] = useState(localStorage.getItem("bankAcc") || "");
-  const [bankName, setBankName] = useState(
-    localStorage.getItem("bankName") || "",
-  );
-  const [saved, setSaved] = useState(false);
-
-  function save() {
-    localStorage.setItem("bankAcc", bankAcc.replace(/\s/g, ""));
-    localStorage.setItem("bankName", bankName.trim().toUpperCase());
-    setKey(key.trim());
-    localStorage.setItem("shopName", shop);
-    localStorage.setItem("shopInfo", info);
-    setSaved(true);
-    setTimeout(() => location.reload(), 600);
-  }
-
-  return (
-    <section>
-      <h2>Cài đặt</h2>
-      <div className="form">
-        <label>Tên cửa hàng (hiện trên hóa đơn)</label>
-        <input value={shop} onChange={(e) => setShop(e.target.value)} />
-        <label>Địa chỉ / SĐT / STK (hiện trên hóa đơn)</label>
-        <textarea
-          rows={3}
-          value={info}
-          onChange={(e) => setInfo(e.target.value)}
-        />
-        <label>Số tài khoản Techcombank (để tạo QR thanh toán)</label>
-        <input
-          inputMode="numeric"
-          value={bankAcc}
-          onChange={(e) => setBankAcc(e.target.value)}
-        />
-        <label>Tên chủ tài khoản (không dấu, viết hoa)</label>
-        <input value={bankName} onChange={(e) => setBankName(e.target.value)} />
-        {!isLocalMode && (
-          <>
-            <label>Mã truy cập (lấy từ Apps Script)</label>
-            <input
-              type="password"
-              value={key}
-              onChange={(e) => setK(e.target.value)}
-            />
-          </>
-        )}
-        <button className="primary" onClick={save}>
-          {saved ? "Đã lưu ✓" : "Lưu cài đặt"}
-        </button>
-      </div>
     </section>
   );
 }

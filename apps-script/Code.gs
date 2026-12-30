@@ -1,17 +1,32 @@
 /**
  * Backend hóa đơn dịch vụ - Google Apps Script (gắn với Google Sheet).
- * Cách dùng: xem README.md. Chạy hàm setup() MỘT LẦN để tạo sheet + mã truy cập.
- * Sau khi dán bản này: chạy seedMenu() MỘT LẦN để nạp bảng giá Sohee Nail + Eyelash,
- * rồi Triển khai > Quản lý bản triển khai > Sửa > Phiên bản mới.
- *
- * Thay đổi so với bản trước:
- *  - Services có thêm cột hint (gợi ý khoảng giá) và group (nhóm dịch vụ).
- *  - Invoices có thêm cột discountType ('amount' | 'percent') và discountValue.
- *  - createInvoice nhận giá riêng cho từng dòng (price) và giảm giá theo tiền hoặc %.
+ * Telegram nằm ở file Telegram.gs.
+ * Sau khi dán file này: chạy upgrade() MỘT LẦN, rồi triển khai Phiên bản mới.
  */
 
+const USERS = [
+  "khatu",
+  "khamy",
+  "giathu",
+  "phuong",
+  "nhanvien1",
+  "nhanvien2",
+  "nhanvien3",
+  "nhanvien4",
+  "nhanvien5",
+];
+
 const SHEETS = {
-  Services: ["id", "name", "price", "active", "hint", "group"],
+  Services: [
+    "id",
+    "name",
+    "price",
+    "active",
+    "hint",
+    "group",
+    "pinned",
+    "updatedBy",
+  ],
   Invoices: [
     "id",
     "number",
@@ -24,122 +39,63 @@ const SHEETS = {
     "createdAt",
     "discountType",
     "discountValue",
+    "createdBy",
   ],
   InvoiceItems: ["invoiceId", "serviceId", "name", "price", "qty", "amount"],
+  Bookings: [
+    "id",
+    "date",
+    "time",
+    "customer",
+    "phone",
+    "note",
+    "serviceIds",
+    "serviceNames",
+    "active",
+    "deposit",
+    "createdBy",
+    "updatedBy",
+  ],
+  Logs: ["time", "user", "action", "target", "detail"],
 };
 
 const CACHE_TTL = 600;
-
-// Bảng giá (đơn vị: đồng). Với dịch vụ có khoảng giá, giá cơ bản = giá thấp nhất,
-// khi tạo hóa đơn có thể sửa lại giá cho từng khách.
-// [nhóm, tên, giá cơ bản, gợi ý khoảng giá]
-const MENU = [
-  // Nail - Design
-  ["Design", "Vẽ gel / gel nổi", 10000, "10.000 - 30.000đ"],
-  ["Design", "Vẽ hoạt hình", 10000, "10.000 - 30.000đ"],
-  ["Design", "Nặng gel / thú nổi", 10000, "10.000 - 60.000đ"],
-  ["Design", "Phụ kiện charm", 5000, "5.000 - 20.000đ"],
-  ["Design", "Đá / bi / xích", 5000, "5.000 - 20.000đ"],
-  ["Design", "Sticker, fench, ombre", 5000, "5.000 - 20.000đ"],
-  ["Design", "Ánh xà cừ / nhũ / foil", 5000, "5.000 - 20.000đ"],
-  ["Design", "Tráng gương, mắt mèo", 5000, "5.000 - 10.000đ"],
-  // Nail - Nối móng
-  ["Nối móng", "Up + sơn", 130000, ""],
-  ["Nối móng", "Đắp gel", 150000, "150.000 - 200.000đ"],
-  ["Nối móng", "Đắp gel gôm - bột", 150000, "150.000 - 200.000đ"],
-  ["Nối móng", "Refill móng", 50000, "50.000 - 80.000đ"],
-  // Nail - Sơn gel
-  ["Sơn gel", "Sơn gel màu", 60000, ""],
-  ["Sơn gel", "Sơn thạch", 70000, ""],
-  ["Sơn gel", "Sơn mắt mèo", 100000, ""],
-  ["Sơn gel", "Sơn BIAB", 150000, ""],
-  // Nail - Làm sạch
-  ["Làm sạch", "Cắt da", 30000, ""],
-  ["Làm sạch", "Phá sơn gel", 20000, ""],
-  ["Làm sạch", "Tháo móng up", 30000, ""],
-  // Eyelash - Mi tự nhiên
-  ["Mi tự nhiên", "Mi Classic", 200000, ""],
-  ["Mi tự nhiên", "Mi Em Bé", 220000, ""],
-  ["Mi tự nhiên", "Mi Sole", 220000, ""],
-  ["Mi tự nhiên", "Mi Lông Thỏ", 250000, ""],
-  ["Mi tự nhiên", "Mi Mái Hiên", 250000, ""],
-  // Eyelash - Mi thiết kế
-  ["Mi thiết kế", "Mi Anime", 250000, ""],
-  ["Mi thiết kế", "Mi Volume", 300000, ""],
-  ["Mi thiết kế", "Mi Douyin", 250000, ""],
-  ["Mi thiết kế", "Mi Foxy", 250000, ""],
-  ["Mi thiết kế", "Mi Ulzzang", 250000, ""],
-  // Eyelash - Dịch vụ khác
-  ["Dịch vụ mi khác", "Uốn mi", 150000, ""],
-  ["Dịch vụ mi khác", "Nối mi dưới", 30000, ""],
-  ["Dịch vụ mi khác", "Dặm mi", 100000, "50% giá nối"],
+const WRITES = [
+  "saveService",
+  "deleteService",
+  "pinService",
+  "saveBooking",
+  "deleteBooking",
+  "createInvoice",
 ];
 
 function setup() {
   const ss = SpreadsheetApp.getActive();
   Object.keys(SHEETS).forEach(function (name) {
-    let sh = ss.getSheetByName(name);
-    if (!sh) sh = ss.insertSheet(name);
-    if (sh.getLastRow() === 0) {
-      sh.getRange(1, 1, 1, SHEETS[name].length)
-        .setValues([SHEETS[name]])
-        .setFontWeight("bold");
-      sh.setFrozenRows(1);
-    }
+    const sh = ss.getSheetByName(name) || ss.insertSheet(name);
+    if (sh.getLastRow() === 0) writeHeader_(sh, name);
   });
   const props = PropertiesService.getScriptProperties();
   if (!props.getProperty("ACCESS_KEY")) {
     props.setProperty("ACCESS_KEY", Utilities.getUuid().slice(0, 8));
   }
-  Logger.log(
-    "MÃ TRUY CẬP (nhập vào web ở tab Cài đặt): " +
-      props.getProperty("ACCESS_KEY"),
-  );
+  Logger.log("MÃ TRUY CẬP: " + props.getProperty("ACCESS_KEY"));
 }
 
-// Cập nhật dòng tiêu đề cho các cột mới (không đụng tới dữ liệu cũ).
-function ensureHeaders_() {
-  const ss = SpreadsheetApp.getActive();
+function writeHeader_(sh, name) {
+  sh.getRange(1, 1, 1, SHEETS[name].length)
+    .setValues([SHEETS[name]])
+    .setFontWeight("bold");
+  sh.setFrozenRows(1);
+}
+
+// Tạo sheet Logs và thêm tiêu đề cột mới, không đụng dữ liệu cũ.
+function upgrade() {
+  setup();
   Object.keys(SHEETS).forEach(function (name) {
-    const sh = ss.getSheetByName(name);
-    if (!sh) return;
-    sh.getRange(1, 1, 1, SHEETS[name].length)
-      .setValues([SHEETS[name]])
-      .setFontWeight("bold");
-    sh.setFrozenRows(1);
+    writeHeader_(sheet_(name), name);
   });
-}
-
-// Nạp bảng giá vào sheet Services. Chạy nhiều lần cũng không bị trùng.
-// Các "Dịch vụ mẫu A/B/C" của setup() sẽ bị ẩn.
-function seedMenu() {
-  ensureHeaders_();
-  const sh = sheet_("Services");
-  const cols = SHEETS.Services.length;
-  const last = sh.getLastRow();
-  const existing = {};
-  if (last > 1) {
-    const vals = sh.getRange(2, 1, last - 1, cols).getValues();
-    vals.forEach(function (r, i) {
-      existing[r[1] + "|" + r[5]] = true;
-      if (String(r[1]).indexOf("Dịch vụ mẫu") === 0 && !r[5])
-        sh.getRange(i + 2, 4).setValue(false);
-    });
-  }
-  const rows = MENU.filter(function (m) {
-    return !existing[m[1] + "|" + m[0]];
-  }).map(function (m) {
-    return [Utilities.getUuid(), m[1], m[2], true, m[3], m[0]];
-  });
-  if (rows.length) sh.getRange(last + 1, 1, rows.length, cols).setValues(rows);
   clearCache();
-  Logger.log(
-    "Đã thêm " +
-      rows.length +
-      " dịch vụ (bỏ qua " +
-      (MENU.length - rows.length) +
-      " dịch vụ đã có).",
-  );
 }
 
 function clearCache() {
@@ -160,16 +116,24 @@ function doPost(e) {
   const key = PropertiesService.getScriptProperties().getProperty("ACCESS_KEY");
   if (!key || req.key !== key)
     return json_({ ok: false, error: "Sai mã truy cập" });
+  req.user = String(req.user || "")
+    .trim()
+    .toLowerCase();
+  if (USERS.indexOf(req.user) < 0)
+    return json_({ ok: false, error: "Tên đăng nhập không hợp lệ" });
 
-  const isWrite =
-    req.action === "saveService" ||
-    req.action === "deleteService" ||
-    req.action === "createInvoice";
-  const lock = isWrite ? LockService.getScriptLock() : null;
+  const isWrite = WRITES.indexOf(req.action) >= 0;
+  const lock =
+    isWrite || req.action === "listBookings"
+      ? LockService.getScriptLock()
+      : null;
   if (lock) lock.waitLock(20000);
   try {
     let data;
     switch (req.action) {
+      case "login":
+        data = true;
+        break;
       case "listServices":
         data = listServices_();
         break;
@@ -180,6 +144,19 @@ function doPost(e) {
       case "deleteService":
         data = deleteService_(req);
         cacheDel_("services");
+        break;
+      case "pinService":
+        data = pinService_(req);
+        cacheDel_("services");
+        break;
+      case "listBookings":
+        data = listBookings_();
+        break;
+      case "saveBooking":
+        data = saveBooking_(req);
+        break;
+      case "deleteBooking":
+        data = deleteBooking_(req);
         break;
       case "createInvoice":
         data = createInvoice_(req);
@@ -193,6 +170,10 @@ function doPost(e) {
       default:
         throw new Error("Hành động không hợp lệ");
     }
+    if (isWrite || req.action === "login") {
+      log_(req, data);
+      if (typeof notify_ === "function") notify_(req, data);
+    }
     return json_({ ok: true, data: data });
   } catch (err) {
     return json_({ ok: false, error: String(err.message || err) });
@@ -205,6 +186,41 @@ function json_(obj) {
   return ContentService.createTextOutput(JSON.stringify(obj)).setMimeType(
     ContentService.MimeType.JSON,
   );
+}
+
+/* ---------- Nhật ký ---------- */
+function log_(req, data) {
+  try {
+    let target = (data && (data.number || data.name || data.customer)) || "";
+    if (req.action === "deleteService" || req.action === "pinService") {
+      target = sheet_("Services").getRange(serviceRow_(req.id), 2).getValue();
+    }
+    if (req.action === "deleteBooking") {
+      const b = bookingSheet_();
+      target = b
+        .getRange(bookingRow_(b, req.id), 2, 1, 3)
+        .getDisplayValues()[0]
+        .join(" ");
+    }
+    const detail = Object.assign({}, req);
+    delete detail.key;
+    delete detail.user;
+    delete detail.action;
+    const time = Utilities.formatDate(
+      new Date(),
+      "Asia/Ho_Chi_Minh",
+      "yyyy-MM-dd HH:mm:ss",
+    );
+    sheet_("Logs").appendRow([
+      "'" + time,
+      req.user,
+      req.action,
+      "'" + target,
+      JSON.stringify(detail).slice(0, 2000),
+    ]);
+  } catch (e) {
+    console.error(e);
+  }
 }
 
 /* ---------- Cache ---------- */
@@ -232,7 +248,7 @@ function cacheDel_() {
 /* ---------- Sheet helpers ---------- */
 function sheet_(name) {
   const sh = SpreadsheetApp.getActive().getSheetByName(name);
-  if (!sh) throw new Error("Chưa có sheet " + name + " - hãy chạy setup()");
+  if (!sh) throw new Error("Chưa có sheet " + name + " - hãy chạy upgrade()");
   return sh;
 }
 
@@ -244,14 +260,11 @@ function toObj_(head, row) {
   return o;
 }
 
-// Đọc toàn bộ sheet nhỏ (chỉ dùng cho Services). Dùng tên cột theo SHEETS
-// nên vẫn chạy đúng kể cả khi dòng tiêu đề trong Sheet chưa cập nhật.
 function rows_(name) {
   const v = sheet_(name).getDataRange().getValues();
   v.shift();
-  const head = SHEETS[name];
   return v.map(function (r) {
-    return toObj_(head, r);
+    return toObj_(SHEETS[name], r);
   });
 }
 
@@ -271,15 +284,14 @@ function findRows_(name, id) {
   });
   const lo = Math.min.apply(null, nums);
   const hi = Math.max.apply(null, nums);
-  const head = SHEETS[name];
   return sh
-    .getRange(lo, 1, hi - lo + 1, head.length)
+    .getRange(lo, 1, hi - lo + 1, SHEETS[name].length)
     .getValues()
     .filter(function (r) {
       return r[0] === id;
     })
     .map(function (r) {
-      return toObj_(head, r);
+      return toObj_(SHEETS[name], r);
     });
 }
 
@@ -299,10 +311,29 @@ function listServices_() {
         active: true,
         hint: String(s.hint || ""),
         group: String(s.group || ""),
+        pinned: s.pinned === true || s.pinned === "TRUE",
       };
     });
   cachePut_("services", list);
   return list;
+}
+
+function serviceRow_(id) {
+  const sh = sheet_("Services");
+  const ids = sh
+    .getRange(2, 1, Math.max(sh.getLastRow() - 1, 1), 1)
+    .getValues();
+  for (let i = 0; i < ids.length; i++) {
+    if (ids[i][0] === id) return i + 2;
+  }
+  throw new Error("Không tìm thấy dịch vụ");
+}
+
+function setService_(id, column, value, user) {
+  const sh = sheet_("Services");
+  const row = serviceRow_(id);
+  sh.getRange(row, SHEETS.Services.indexOf(column) + 1).setValue(value);
+  sh.getRange(row, SHEETS.Services.indexOf("updatedBy") + 1).setValue(user);
 }
 
 function saveService_(req) {
@@ -310,21 +341,23 @@ function saveService_(req) {
   const price = Number(req.price);
   if (!name) throw new Error("Thiếu tên dịch vụ");
   if (!isFinite(price) || price < 0) throw new Error("Giá không hợp lệ");
-  const sh = sheet_("Services");
   if (req.id) {
-    const ids = sh
-      .getRange(2, 1, Math.max(sh.getLastRow() - 1, 1), 1)
-      .getValues();
-    for (let i = 0; i < ids.length; i++) {
-      if (ids[i][0] === req.id) {
-        sh.getRange(i + 2, 2, 1, 3).setValues([[name, price, true]]);
-        return { id: req.id, name: name, price: price, active: true };
-      }
-    }
-    throw new Error("Không tìm thấy dịch vụ");
+    setService_(req.id, "name", name, req.user);
+    setService_(req.id, "price", price, req.user);
+    setService_(req.id, "active", true, req.user);
+    return { id: req.id, name: name, price: price, active: true };
   }
   const id = Utilities.getUuid();
-  sh.appendRow([id, name, price, true, "", ""]);
+  sheet_("Services").appendRow([
+    id,
+    name,
+    price,
+    true,
+    "",
+    "",
+    false,
+    req.user,
+  ]);
   return {
     id: id,
     name: name,
@@ -332,21 +365,119 @@ function saveService_(req) {
     active: true,
     hint: "",
     group: "",
+    pinned: false,
   };
 }
 
 function deleteService_(req) {
-  const sh = sheet_("Services");
-  const ids = sh
-    .getRange(2, 1, Math.max(sh.getLastRow() - 1, 1), 1)
-    .getValues();
-  for (let i = 0; i < ids.length; i++) {
-    if (ids[i][0] === req.id) {
-      sh.getRange(i + 2, 4).setValue(false);
-      return true;
-    }
+  setService_(req.id, "active", false, req.user);
+  return true;
+}
+
+function pinService_(req) {
+  setService_(req.id, "pinned", req.pinned === true, req.user);
+  return true;
+}
+
+/* ---------- Lịch hẹn ---------- */
+function bookingSheet_() {
+  const ss = SpreadsheetApp.getActive();
+  let sh = ss.getSheetByName("Bookings");
+  if (!sh) {
+    sh = ss.insertSheet("Bookings");
+    writeHeader_(sh, "Bookings");
   }
-  throw new Error("Không tìm thấy dịch vụ");
+  return sh;
+}
+
+function bookingRow_(sh, id) {
+  const ids = sh.getRange(1, 1, sh.getLastRow(), 1).getValues();
+  for (let i = 1; i < ids.length; i++) {
+    if (ids[i][0] === id) return i + 1;
+  }
+  throw new Error("Không tìm thấy lịch hẹn");
+}
+
+function listBookings_() {
+  const v = bookingSheet_().getDataRange().getValues();
+  v.shift();
+  return v
+    .map(function (r) {
+      return toObj_(SHEETS.Bookings, r);
+    })
+    .filter(function (b) {
+      return String(b.active).toUpperCase() === "TRUE";
+    })
+    .map(function (b) {
+      return {
+        id: b.id,
+        date: String(b.date),
+        time: String(b.time),
+        customer: String(b.customer),
+        phone: String(b.phone),
+        note: String(b.note),
+        serviceIds: String(b.serviceIds).split(","),
+        serviceNames: String(b.serviceNames),
+        deposit: String(b.deposit).toUpperCase() === "TRUE",
+        createdBy: String(b.createdBy || ""),
+        updatedBy: String(b.updatedBy || ""),
+      };
+    });
+}
+
+function saveBooking_(req) {
+  const date = String(req.date || "");
+  const time = String(req.time || "");
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(date) || !/^\d{2}:\d{2}$/.test(time))
+    throw new Error("Ngày giờ không hợp lệ");
+  const ids = req.serviceIds || [];
+  const chosen = listServices_().filter(function (s) {
+    return ids.indexOf(s.id) >= 0;
+  });
+  if (!chosen.length) throw new Error("Chưa chọn dịch vụ");
+  const sh = bookingSheet_();
+  const row = req.id ? bookingRow_(sh, req.id) : sh.getLastRow() + 1;
+  const range = sh.getRange(row, 1, 1, SHEETS.Bookings.length);
+  const b = {
+    id: req.id || Utilities.getUuid(),
+    date: date,
+    time: time,
+    customer: String(req.customer || "").trim(),
+    phone: String(req.phone || "").trim(),
+    note: String(req.note || "").trim(),
+    serviceIds: chosen
+      .map(function (s) {
+        return s.id;
+      })
+      .join(","),
+    serviceNames: chosen
+      .map(function (s) {
+        return s.name;
+      })
+      .join(" + "),
+    active: true,
+    deposit: req.deposit === true,
+    createdBy: req.id
+      ? range.getValues()[0][SHEETS.Bookings.indexOf("createdBy")]
+      : req.user,
+    updatedBy: req.user,
+  };
+  // Định dạng văn bản để Sheet không tự đổi ngày, giờ, số điện thoại.
+  range.setNumberFormat("@").setValues([
+    SHEETS.Bookings.map(function (h) {
+      return b[h];
+    }),
+  ]);
+  b.serviceIds = b.serviceIds.split(",");
+  return b;
+}
+
+function deleteBooking_(req) {
+  const sh = bookingSheet_();
+  const row = bookingRow_(sh, req.id);
+  sh.getRange(row, SHEETS.Bookings.indexOf("active") + 1).setValue(false);
+  sh.getRange(row, SHEETS.Bookings.indexOf("updatedBy") + 1).setValue(req.user);
+  return true;
 }
 
 /* ---------- Hóa đơn ---------- */
@@ -374,8 +505,6 @@ function nextSeq_(prefix) {
 function createInvoice_(req) {
   const items = req.items || [];
   if (!items.length) throw new Error("Chưa chọn dịch vụ nào");
-  // Dịch vụ phải có trong Sheet. Giá mặc định lấy từ Sheet,
-  // nhưng cho phép sửa giá riêng cho từng dòng (it.price).
   const catalog = {};
   listServices_().forEach(function (s) {
     catalog[s.id] = s;
@@ -404,7 +533,6 @@ function createInvoice_(req) {
     };
   });
 
-  // Giảm giá: theo tiền ('amount') hoặc theo phần trăm ('percent'). Luôn tính lại ở server.
   const discountType = req.discountType === "percent" ? "percent" : "amount";
   let discountValue = Math.max(Number(req.discountValue) || 0, 0);
   let discount;
@@ -438,6 +566,7 @@ function createInvoice_(req) {
     createdAt,
     discountType,
     discountValue,
+    req.user,
   ]);
   const isheet = sheet_("InvoiceItems");
   isheet.getRange(isheet.getLastRow() + 1, 1, lines.length, 6).setValues(
@@ -458,6 +587,7 @@ function createInvoice_(req) {
     createdAt: createdAt,
     discountType: discountType,
     discountValue: discountValue,
+    createdBy: req.user,
     items: lines,
   };
   cacheDel_("invoices");
@@ -466,7 +596,6 @@ function createInvoice_(req) {
 }
 
 function normInvoice_(r) {
-  const type = r.discountType === "percent" ? "percent" : "amount";
   const disc = Number(r.discount);
   return {
     id: r.id,
@@ -479,11 +608,12 @@ function normInvoice_(r) {
     total: Number(r.total),
     createdAt:
       r.createdAt instanceof Date ? r.createdAt.toISOString() : r.createdAt,
-    discountType: type,
+    discountType: r.discountType === "percent" ? "percent" : "amount",
     discountValue:
       r.discountValue === "" || r.discountValue === undefined
         ? disc
         : Number(r.discountValue),
+    createdBy: String(r.createdBy || ""),
   };
 }
 
@@ -494,12 +624,11 @@ function listInvoices_() {
   const last = sh.getLastRow();
   if (last < 2) return [];
   const n = Math.min(100, last - 1);
-  const head = SHEETS.Invoices;
   const list = sh
-    .getRange(last - n + 1, 1, n, head.length)
+    .getRange(last - n + 1, 1, n, SHEETS.Invoices.length)
     .getValues()
     .map(function (r) {
-      return normInvoice_(toObj_(head, r));
+      return normInvoice_(toObj_(SHEETS.Invoices, r));
     })
     .reverse();
   cachePut_("invoices", list);
@@ -511,7 +640,8 @@ function getInvoice_(id) {
   if (cached) return cached;
   const inv = findRows_("Invoices", id)[0];
   if (!inv) throw new Error("Không tìm thấy hóa đơn");
-  const items = findRows_("InvoiceItems", id).map(function (r) {
+  const o = normInvoice_(inv);
+  o.items = findRows_("InvoiceItems", id).map(function (r) {
     return {
       serviceId: r.serviceId,
       name: r.name,
@@ -520,8 +650,6 @@ function getInvoice_(id) {
       amount: Number(r.amount),
     };
   });
-  const o = normInvoice_(inv);
-  o.items = items;
   cachePut_("inv_" + id, o);
   return o;
 }

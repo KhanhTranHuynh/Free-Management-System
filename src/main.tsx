@@ -1,13 +1,21 @@
-import { StrictMode } from 'react'
-import { createRoot } from 'react-dom/client'
-import { registerSW } from 'virtual:pwa-register'
-import App from './App'
-import './styles.css'
+import { StrictMode } from "react";
+import { createRoot } from "react-dom/client";
+import { registerSW } from "virtual:pwa-register";
+import App from "./App";
+import Login from "./Login";
+import { setKey } from "./api";
+import { ACCESS_KEY } from "./config";
+import "./styles.css";
 
-registerSW({ immediate: true })
+registerSW({ immediate: true });
 
-createRoot(document.getElementById('root')!).render(
+// Mã truy cập lấy từ .env, không cần nhập trên app.
+if (ACCESS_KEY) setKey(ACCESS_KEY);
+
+createRoot(document.getElementById("root")!).render(
   <StrictMode>
-    <App />
+    <Login>
+      <App />
+    </Login>
   </StrictMode>,
-)
+);
