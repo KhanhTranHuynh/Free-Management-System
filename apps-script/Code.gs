@@ -2,9 +2,11 @@
  * Backend hóa đơn dịch vụ - Google Apps Script (gắn với Google Sheet).
  * Telegram nằm ở file Telegram.gs.
  * Sau khi dán file này: chạy upgrade() MỘT LẦN, rồi triển khai Phiên bản mới.
+ * Tài khoản nhân viên nằm ở sheet Users (sửa trực tiếp trên Google Sheet).
  */
 
-const USERS = [
+// Chỉ dùng để tạo sheet Users lần đầu.
+const DEFAULT_USERS = [
   "khatu",
   "khamy",
   "giathu",
@@ -15,8 +17,11 @@ const USERS = [
   "nhanvien4",
   "nhanvien5",
 ];
+const DEFAULT_OWNER = "khatu";
+const DEFAULT_PASS = "123456";
 
 const SHEETS = {
+  Users: ["username", "fullName", "password", "isOwner", "active"],
   Services: [
     "id",
     "name",
@@ -40,8 +45,17 @@ const SHEETS = {
     "discountType",
     "discountValue",
     "createdBy",
+    "staffAmounts",
   ],
-  InvoiceItems: ["invoiceId", "serviceId", "name", "price", "qty", "amount"],
+  InvoiceItems: [
+    "invoiceId",
+    "serviceId",
+    "name",
+    "price",
+    "qty",
+    "amount",
+    "staff",
+  ],
   Bookings: [
     "id",
     "date",
@@ -60,6 +74,7 @@ const SHEETS = {
 };
 
 const CACHE_TTL = 600;
+const USERS_TTL = 60; // sửa sheet Users thì tối đa 1 phút sau có hiệu lực
 const WRITES = [
   "saveService",
   "deleteService",
@@ -68,6 +83,7 @@ const WRITES = [
   "deleteBooking",
   "createInvoice",
 ];
+const OWNER_ONLY = ["saveService", "deleteService", "pinService"];
 
 function setup() {
   const ss = SpreadsheetApp.getActive();
@@ -75,11 +91,23 @@ function setup() {
     const sh = ss.getSheetByName(name) || ss.insertSheet(name);
     if (sh.getLastRow() === 0) writeHeader_(sh, name);
   });
+  seedUsers_();
   const props = PropertiesService.getScriptProperties();
   if (!props.getProperty("ACCESS_KEY")) {
     props.setProperty("ACCESS_KEY", Utilities.getUuid().slice(0, 8));
   }
   Logger.log("MÃ TRUY CẬP: " + props.getProperty("ACCESS_KEY"));
+}
+
+function seedUsers_() {
+  const sh = sheet_("Users");
+  if (sh.getLastRow() > 1) return;
+  const values = DEFAULT_USERS.map(function (u) {
+    return [u, u, DEFAULT_PASS, u === DEFAULT_OWNER ? "TRUE" : "FALSE", "TRUE"];
+  });
+  sh.getRange(2, 1, values.length, SHEETS.Users.length)
+    .setNumberFormat("@")
+    .setValues(values);
 }
 
 function writeHeader_(sh, name) {
@@ -89,7 +117,7 @@ function writeHeader_(sh, name) {
   sh.setFrozenRows(1);
 }
 
-// Tạo sheet Logs và thêm tiêu đề cột mới, không đụng dữ liệu cũ.
+// Tạo sheet mới và thêm tiêu đề cột mới, không đụng dữ liệu cũ.
 function upgrade() {
   setup();
   Object.keys(SHEETS).forEach(function (name) {
@@ -99,7 +127,7 @@ function upgrade() {
 }
 
 function clearCache() {
-  cacheDel_("services", "invoices");
+  cacheDel_("services", "invoices", "users");
 }
 
 function doGet() {
@@ -119,20 +147,26 @@ function doPost(e) {
   req.user = String(req.user || "")
     .trim()
     .toLowerCase();
-  if (USERS.indexOf(req.user) < 0)
-    return json_({ ok: false, error: "Tên đăng nhập không hợp lệ" });
 
-  const isWrite = WRITES.indexOf(req.action) >= 0;
-  const lock =
-    isWrite || req.action === "listBookings"
-      ? LockService.getScriptLock()
-      : null;
-  if (lock) lock.waitLock(20000);
+  let lock = null;
   try {
+    const me = auth_(req);
+    if (OWNER_ONLY.indexOf(req.action) >= 0 && !me.isOwner)
+      throw new Error("Chỉ chủ tiệm mới được thực hiện thao tác này");
+
+    const isWrite = WRITES.indexOf(req.action) >= 0;
+    if (isWrite || req.action === "listBookings") {
+      lock = LockService.getScriptLock();
+      lock.waitLock(20000);
+    }
+
     let data;
     switch (req.action) {
       case "login":
-        data = true;
+        data = publicUser_(me);
+        break;
+      case "listStaff":
+        data = users_().map(publicUser_);
         break;
       case "listServices":
         data = listServices_();
@@ -191,10 +225,58 @@ function json_(obj) {
   );
 }
 
+/* ---------- Tài khoản ---------- */
+function isTrue_(v) {
+  return String(v).trim().toUpperCase() === "TRUE";
+}
+
+function users_() {
+  const cached = cacheGet_("users");
+  if (cached) return cached;
+  const list = rows_("Users")
+    .map(function (u) {
+      const username = String(u.username).trim().toLowerCase();
+      return {
+        username: username,
+        fullName: String(u.fullName || "").trim() || username,
+        password: String(u.password),
+        isOwner: isTrue_(u.isOwner),
+        // để trống cột active coi như đang làm
+        active: String(u.active).trim().toUpperCase() !== "FALSE",
+      };
+    })
+    .filter(function (u) {
+      return u.username;
+    });
+  cachePut_("users", list, USERS_TTL);
+  return list;
+}
+
+function publicUser_(u) {
+  return {
+    username: u.username,
+    fullName: u.fullName,
+    isOwner: u.isOwner,
+    active: u.active,
+  };
+}
+
+function auth_(req) {
+  const pass = String(req.pass || "");
+  const me = users_().filter(function (u) {
+    return u.username === req.user;
+  })[0];
+  if (!me || !me.active || !pass || me.password !== pass)
+    throw new Error("Sai tên đăng nhập hoặc mật khẩu");
+  return me;
+}
+
 /* ---------- Nhật ký ---------- */
 function log_(req, data) {
   try {
-    let target = (data && (data.number || data.name || data.customer)) || "";
+    let target =
+      (data && (data.number || data.name || data.customer || data.fullName)) ||
+      "";
     if (req.action === "deleteService" || req.action === "pinService") {
       target = sheet_("Services").getRange(serviceRow_(req.id), 2).getValue();
     }
@@ -208,6 +290,7 @@ function log_(req, data) {
     const detail = Object.assign({}, req);
     delete detail.key;
     delete detail.user;
+    delete detail.pass;
     delete detail.action;
     const time = Utilities.formatDate(
       new Date(),
@@ -235,9 +318,9 @@ function cacheGet_(k) {
     return null;
   }
 }
-function cachePut_(k, val) {
+function cachePut_(k, val, ttl) {
   try {
-    CacheService.getScriptCache().put(k, JSON.stringify(val), CACHE_TTL);
+    CacheService.getScriptCache().put(k, JSON.stringify(val), ttl || CACHE_TTL);
   } catch (e) {}
 }
 function cacheDel_() {
@@ -504,13 +587,20 @@ function createInvoice_(req) {
   listServices_().forEach(function (s) {
     catalog[s.id] = s;
   });
+  const staffByName = {};
+  users_().forEach(function (u) {
+    if (u.active) staffByName[u.username] = u;
+  });
 
   let subtotal = 0;
+  const staffAmounts = {};
   const lines = items.map(function (it) {
     const s = catalog[it.serviceId];
     const qty = Math.floor(Number(it.qty));
     if (!s) throw new Error("Dịch vụ không tồn tại hoặc đã bị ẩn");
     if (!(qty > 0) || qty > 9999) throw new Error("Số lượng không hợp lệ");
+    const staff = staffByName[String(it.staff || "")];
+    if (!staff) throw new Error("Chọn nhân viên thực hiện cho " + s.name);
     let price = s.price;
     if (it.price !== undefined && it.price !== null && it.price !== "") {
       price = Math.round(Number(it.price));
@@ -519,12 +609,15 @@ function createInvoice_(req) {
     }
     const amount = price * qty;
     subtotal += amount;
+    staffAmounts[staff.username] = (staffAmounts[staff.username] || 0) + amount;
     return {
       serviceId: s.id,
       name: s.name,
       price: price,
       qty: qty,
       amount: amount,
+      staff: staff.username,
+      staffName: staff.fullName,
     };
   });
 
@@ -562,13 +655,21 @@ function createInvoice_(req) {
     discountType,
     discountValue,
     req.user,
+    JSON.stringify(staffAmounts),
   ]);
   const isheet = sheet_("InvoiceItems");
-  isheet.getRange(isheet.getLastRow() + 1, 1, lines.length, 6).setValues(
-    lines.map(function (l) {
-      return [id, l.serviceId, l.name, l.price, l.qty, l.amount];
-    }),
-  );
+  isheet
+    .getRange(
+      isheet.getLastRow() + 1,
+      1,
+      lines.length,
+      SHEETS.InvoiceItems.length,
+    )
+    .setValues(
+      lines.map(function (l) {
+        return [id, l.serviceId, l.name, l.price, l.qty, l.amount, l.staff];
+      }),
+    );
 
   const out = {
     id: id,
@@ -583,11 +684,20 @@ function createInvoice_(req) {
     discountType: discountType,
     discountValue: discountValue,
     createdBy: req.user,
+    staffAmounts: staffAmounts,
     items: lines,
   };
   cacheDel_("invoices");
   cachePut_("inv_" + id, out);
   return out;
+}
+
+function parseJson_(s) {
+  try {
+    return s ? JSON.parse(s) : {};
+  } catch (e) {
+    return {};
+  }
 }
 
 function normInvoice_(r) {
@@ -609,6 +719,7 @@ function normInvoice_(r) {
         ? disc
         : Number(r.discountValue),
     createdBy: String(r.createdBy || ""),
+    staffAmounts: parseJson_(r.staffAmounts),
   };
 }
 
@@ -658,6 +769,7 @@ function getInvoice_(id) {
       price: Number(r.price),
       qty: Number(r.qty),
       amount: Number(r.amount),
+      staff: String(r.staff || ""),
     };
   });
   cachePut_("inv_" + id, o);

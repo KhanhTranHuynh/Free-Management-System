@@ -33,7 +33,17 @@ function notify_(req, data) {
         "Khách: " + [data.customer, data.phone].filter(String).join(" - "),
       ].concat(
         data.items.map(function (i) {
-          return "• " + i.name + " x" + i.qty + ": " + vnd_(i.amount);
+          return (
+            "• " +
+            i.name +
+            " x" +
+            i.qty +
+            ": " +
+            vnd_(i.amount) +
+            " (" +
+            i.staffName +
+            ")"
+          );
         }),
       );
       if (data.discount > 0) lines.push("Giảm: " + vnd_(data.discount));

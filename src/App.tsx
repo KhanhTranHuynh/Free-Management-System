@@ -3,7 +3,7 @@ import { toBlob } from "html-to-image";
 import {
   api,
   cache,
-  getUser,
+  getMe,
   isLocalMode,
   type DiscountType,
   type Invoice,
@@ -14,13 +14,12 @@ import { MoneyInput, PercentInput, QtyInput } from "./inputs";
 import ServicePicker, { matches } from "./ServicePicker";
 import BookingTab from "./Booking";
 import InvoiceHistory from "./InvoiceHistory";
+import { useStaff } from "./staff";
 
 const money = (n: number) => new Intl.NumberFormat("vi-VN").format(n) + " ₫";
 const dateStr = (iso: string) => new Date(iso).toLocaleString("vi-VN");
 type Tab = "new" | "booking" | "invoices" | "services";
 
-// Tài khoản được thấy tab Dịch vụ.
-const ADMIN_USER = "khatu";
 // VietQR (miễn phí, không cần API key): Sacombank, BIN 970403
 const BANK_BIN = "970403";
 const qrUrl = (acc: string, name: string, amount: number, memo: string) =>
@@ -35,11 +34,12 @@ const boxStyle = {
   padding: "0 12px",
 };
 const summaryStyle = { padding: "14px 0", fontWeight: 600, cursor: "pointer" };
+const selectStyle = { width: "100%", padding: 12, fontSize: 16 };
 
 export default function App() {
   const [tab, setTab] = useState<Tab>("new");
-  // Chế độ thử (chưa nối Google) thì luôn hiện để dễ test.
-  const isAdmin = isLocalMode || getUser().trim().toLowerCase() === ADMIN_USER;
+  // Chỉ chủ tiệm thấy tab Dịch vụ.
+  const isOwner = !!getMe()?.isOwner;
   const [services, setServices] = useState<Service[]>(
     () => cache.services() || [],
   );
@@ -79,7 +79,7 @@ export default function App() {
         {tab === "new" && <NewInvoice services={services} loading={loading} />}
         {tab === "booking" && <BookingTab services={services} />}
         {tab === "invoices" && <InvoiceHistory View={InvoiceView} />}
-        {tab === "services" && isAdmin && (
+        {tab === "services" && isOwner && (
           <Services services={services} onChanged={reload} />
         )}
       </main>
@@ -93,7 +93,7 @@ export default function App() {
             ["services", "Dịch vụ"],
           ] as [Tab, string][]
         )
-          .filter(([t]) => t !== "services" || isAdmin)
+          .filter(([t]) => t !== "services" || isOwner)
           .map(([t, label]) => (
             <button
               key={t}
@@ -107,7 +107,8 @@ export default function App() {
   );
 }
 
-type Line = { serviceId: string; qty: number; price: number };
+// staff để trống: theo nhân viên chính của hóa đơn
+type Line = { serviceId: string; qty: number; price: number; staff: string };
 
 function NewInvoice({
   services,
@@ -116,6 +117,13 @@ function NewInvoice({
   services: Service[];
   loading: boolean;
 }) {
+  // Nhân viên tự lập thì mặc định là chính mình, chủ tiệm thì phải chọn.
+  const me = getMe();
+  const defaultStaff = me && !me.isOwner ? me.username : "";
+
+  const { staff, nameOf } = useStaff();
+  const working = staff.filter((s) => s.active);
+  const [mainStaff, setMainStaff] = useState(defaultStaff);
   const [lines, setLines] = useState<Line[]>([]);
   const [customer, setCustomer] = useState("");
   const [phone, setPhone] = useState("");
@@ -147,7 +155,7 @@ function NewInvoice({
     setLines((ls) =>
       ls.some((l) => l.serviceId === s.id)
         ? ls.filter((l) => l.serviceId !== s.id)
-        : [...ls, { serviceId: s.id, qty: 1, price: s.price }],
+        : [...ls, { serviceId: s.id, qty: 1, price: s.price, staff: "" }],
     );
   };
   const patch = (id: string, p: Partial<Line>) =>
@@ -157,6 +165,8 @@ function NewInvoice({
 
   async function submit() {
     if (!lines.length) return setErr("Hãy chọn ít nhất một dịch vụ");
+    if (lines.some((l) => !(l.staff || mainStaff)))
+      return setErr("Hãy chọn nhân viên thực hiện");
     setBusy(true);
     setErr("");
     try {
@@ -170,10 +180,12 @@ function NewInvoice({
           serviceId: l.serviceId,
           qty: l.qty || 1,
           price: l.price,
+          staff: l.staff || mainStaff,
         })),
       });
       setDone(inv);
       setLines([]);
+      setMainStaff(defaultStaff);
       setCustomer("");
       setPhone("");
       setNote("");
@@ -205,6 +217,23 @@ function NewInvoice({
         money={money}
         onPick={pick}
       />
+
+      <h2>Nhân viên thực hiện</h2>
+      <select
+        aria-label="Nhân viên thực hiện"
+        value={mainStaff}
+        onChange={(e) => {
+          setErr("");
+          setMainStaff(e.target.value);
+        }}
+        style={selectStyle}>
+        <option value="">-- Chọn nhân viên --</option>
+        {working.map((s) => (
+          <option key={s.username} value={s.username}>
+            {s.fullName}
+          </option>
+        ))}
+      </select>
 
       <h2>Đã chọn ({lines.length})</h2>
       {!lines.length && (
@@ -257,6 +286,25 @@ function NewInvoice({
                     </div>
                   </div>
                 </div>
+                <select
+                  aria-label={`Người làm ${s?.name || "dịch vụ"}`}
+                  value={l.staff}
+                  onChange={(e) => {
+                    setErr("");
+                    patch(l.serviceId, { staff: e.target.value });
+                  }}
+                  style={{ ...selectStyle, margin: "8px 0" }}>
+                  <option value="">
+                    {mainStaff
+                      ? `Người làm: ${nameOf(mainStaff)}`
+                      : "Người làm: chưa chọn"}
+                  </option>
+                  {working.map((u) => (
+                    <option key={u.username} value={u.username}>
+                      Người làm: {u.fullName}
+                    </option>
+                  ))}
+                </select>
                 <div className="line-foot">
                   <span className="muted">
                     {s && l.price !== s.price ? (
@@ -388,6 +436,7 @@ function InvoiceView({
   const showQr = !!BANK_ACC && invoice.total > 0;
   const qrSrc = showQr ? qrUrl(BANK_ACC, BANK_NAME, invoice.total, memo) : "";
 
+  const { nameOf } = useStaff();
   const ref = useRef<HTMLDivElement>(null);
   const [qrData, setQrData] = useState("");
   const [busy, setBusy] = useState(false);
@@ -467,6 +516,11 @@ function InvoiceView({
     }
   }
 
+  // Chỉ hiện trên app, không nằm trong ảnh gửi khách hay bản in.
+  const performers = Object.keys(invoice.staffAmounts || {})
+    .map(nameOf)
+    .join(", ");
+
   return (
     <section>
       <div className="invoice" ref={ref}>
@@ -540,8 +594,13 @@ function InvoiceView({
         )}
         <p className="center muted inv-thanks">Cảm ơn quý khách!</p>
       </div>
+      {performers && (
+        <p className="muted center no-print">Thực hiện: {performers}</p>
+      )}
       {invoice.createdBy && (
-        <p className="muted center no-print">Người lập: {invoice.createdBy}</p>
+        <p className="muted center no-print">
+          Người lập: {nameOf(invoice.createdBy)}
+        </p>
       )}
       {msg && <p className="error no-print">{msg}</p>}
       <div className="actions no-print">

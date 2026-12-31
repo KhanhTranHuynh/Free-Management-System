@@ -7,6 +7,12 @@ export type Service = {
   group?: string;
   pinned?: boolean;
 };
+export type User = {
+  username: string;
+  fullName: string;
+  isOwner: boolean;
+  active: boolean;
+};
 export type Booking = {
   id: string;
   date: string; // yyyy-mm-dd
@@ -27,6 +33,7 @@ export type InvoiceItem = {
   price: number;
   qty: number;
   amount: number;
+  staff?: string; // tên đăng nhập người thực hiện
 };
 export type DiscountType = "amount" | "percent";
 export type Invoice = {
@@ -43,6 +50,8 @@ export type Invoice = {
   discountValue?: number;
   items?: InvoiceItem[];
   createdBy?: string;
+  // Tiền dịch vụ (trước giảm giá) của từng nhân viên
+  staffAmounts?: Record<string, number>;
 };
 export type NewInvoice = {
   customer: string;
@@ -50,7 +59,7 @@ export type NewInvoice = {
   note: string;
   discountType: DiscountType;
   discountValue: number;
-  items: { serviceId: string; qty: number; price: number }[];
+  items: { serviceId: string; qty: number; price: number; staff: string }[];
 };
 
 const API = (import.meta.env.VITE_API_URL as string | undefined) || "";
@@ -59,26 +68,34 @@ export const isLocalMode = !API;
 export const getKey = () => localStorage.getItem("accessKey") || "";
 export const setKey = (k: string) => localStorage.setItem("accessKey", k);
 
-export const USERS = [
-  "khatu",
-  "khamy",
-  "giathu",
-  "phuong",
-  "nhanvien1",
-  "nhanvien2",
-  "nhanvien3",
-  "nhanvien4",
-  "nhanvien5",
-];
 export const getUser = () => localStorage.getItem("userName") || "";
-export const setUser = (u: string) => localStorage.setItem("userName", u);
+const getPass = () => localStorage.getItem("userPass") || "";
+
+export const getMe = (): User | null => {
+  if (!getUser() || !getPass()) return null;
+  return load<User | null>("userInfo", null);
+};
+
+export function logout() {
+  localStorage.removeItem("userName");
+  localStorage.removeItem("userPass");
+  localStorage.removeItem("userInfo");
+}
+
+export const AUTH_ERROR = "Sai tên đăng nhập hoặc mật khẩu";
 
 async function remote<T>(action: string, data: object = {}): Promise<T> {
   // text/plain để tránh preflight CORS với Apps Script
   const res = await fetch(API, {
     method: "POST",
     headers: { "Content-Type": "text/plain;charset=utf-8" },
-    body: JSON.stringify({ action, key: getKey(), user: getUser(), ...data }),
+    body: JSON.stringify({
+      action,
+      key: getKey(),
+      user: getUser(),
+      pass: getPass(),
+      ...data,
+    }),
   });
   const j = await res.json();
   if (!j.ok) throw new Error(j.error || "Có lỗi xảy ra");
@@ -98,8 +115,30 @@ const save = (k: string, v: unknown) =>
   localStorage.setItem(k, JSON.stringify(v));
 const uid = () => crypto.randomUUID();
 
+const LOCAL_USERS: User[] = [
+  "khatu",
+  "khamy",
+  "giathu",
+  "phuong",
+  "nhanvien1",
+  "nhanvien2",
+  "nhanvien3",
+  "nhanvien4",
+  "nhanvien5",
+].map((u) => ({
+  username: u,
+  fullName: u,
+  isOwner: u === "khatu",
+  active: true,
+}));
+
 const local = {
-  login: async () => true,
+  login: async (): Promise<User> => {
+    const u = LOCAL_USERS.find((x) => x.username === getUser());
+    if (!u || getPass() !== "123456") throw new Error(AUTH_ERROR);
+    return u;
+  },
+  listStaff: async (): Promise<User[]> => LOCAL_USERS,
   listServices: async (): Promise<Service[]> =>
     load<Service[]>("l_services", [
       { id: uid(), name: "Dịch vụ mẫu A", price: 100000, active: true },
@@ -164,6 +203,7 @@ const local = {
   createInvoice: async (p: NewInvoice): Promise<Invoice> => {
     const cat = await local.listServices();
     let subtotal = 0;
+    const staffAmounts: Record<string, number> = {};
     const items: InvoiceItem[] = p.items.map((it) => {
       const s = cat.find((c) => c.id === it.serviceId);
       if (!s) throw new Error("Dịch vụ không tồn tại");
@@ -173,7 +213,15 @@ const local = {
           : s.price;
       const amount = price * it.qty;
       subtotal += amount;
-      return { serviceId: s.id, name: s.name, price, qty: it.qty, amount };
+      staffAmounts[it.staff] = (staffAmounts[it.staff] || 0) + amount;
+      return {
+        serviceId: s.id,
+        name: s.name,
+        price,
+        qty: it.qty,
+        amount,
+        staff: it.staff,
+      };
     });
     const type: DiscountType =
       p.discountType === "percent" ? "percent" : "amount";
@@ -204,6 +252,7 @@ const local = {
       discountType: type,
       discountValue: value,
       items,
+      staffAmounts,
     };
     all.push(inv);
     save("l_invoices", all);
@@ -225,6 +274,7 @@ function call<T>(action: keyof typeof local, data: object = {}): Promise<T> {
 
 /* ---------- Cache trên máy: mở app/tab là hiện ngay, cập nhật ở nền ---------- */
 export const cache = {
+  staff: () => load<User[] | null>("c_staff", null),
   bookings: () => load<Booking[] | null>("c_bookings", null),
   services: () => load<Service[] | null>("c_services", null),
   invoices: () => load<Invoice[] | null>("c_invoices", null),
@@ -232,7 +282,30 @@ export const cache = {
 };
 
 export const api = {
-  login: () => call<boolean>("login"),
+  // Đăng nhập bằng tài khoản mới nhập
+  signIn: async (username: string, password: string) => {
+    localStorage.setItem("userName", username);
+    localStorage.setItem("userPass", password);
+    try {
+      const me = await call<User>("login");
+      save("userInfo", me);
+      return me;
+    } catch (e) {
+      logout();
+      throw e;
+    }
+  },
+  // Kiểm tra lại tài khoản đã lưu (đổi mật khẩu, đổi quyền...)
+  refreshMe: async () => {
+    const me = await call<User>("login");
+    save("userInfo", me);
+    return me;
+  },
+  listStaff: async () => {
+    const r = await call<User[]>("listStaff");
+    save("c_staff", r);
+    return r;
+  },
   listBookings: async () => {
     const r = await call<Booking[]>("listBookings");
     save("c_bookings", r);
